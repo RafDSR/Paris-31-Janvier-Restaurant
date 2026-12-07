@@ -2,6 +2,6 @@ streamlit
 requests
 beautifulsoup4
 pandas
-schedule
+ddgs
 google-genai
 pydantic
