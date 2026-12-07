@@ -1,0 +1,31 @@
+name: Collecte automatique des menus du 31 décembre
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  collecte:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Lancer une passe de collecte
+        env:
+          BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python -c "import collecteur_auto; collecteur_auto.init_db(); collecteur_auto.executer_collecte()"
+      - name: Sauvegarder la base mise à jour
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add menus_31_decembre.db
+          git commit -m "Mise à jour auto des menus" || exit 0
+          git push
