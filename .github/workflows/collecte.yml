@@ -19,7 +19,6 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Lancer une passe de collecte
         env:
-          BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python -c "import collecteur_auto; collecteur_auto.init_db(); collecteur_auto.executer_collecte()"
       - name: Sauvegarder la base mise à jour
