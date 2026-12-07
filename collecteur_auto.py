@@ -25,9 +25,24 @@ REQUETES = [
     "menu 31 décembre restaurant Paris",
     "menu saint-sylvestre restaurant Paris",
     "menu réveillon nouvel an restaurant Paris",
+    "dîner 31 décembre carte menu restaurant Paris",
+    "menu de fête 31 décembre restaurant Paris",
+    "menu 31 décembre restaurant Paris 1er 2e 3e 4e",
+    "menu 31 décembre restaurant Paris 5e 6e 7e",
+    "menu 31 décembre restaurant Paris 8e 9e 16e 17e",
+    "menu 31 décembre restaurant Paris 10e 11e 12e 18e 19e 20e",
+    "menu 31 décembre restaurant Paris 13e 14e 15e",
+    "brasserie bistro menu réveillon 31 décembre Paris",
+    "hôtel restaurant menu saint-sylvestre 31 décembre Paris",
+    "restaurant gastronomique menu nouvel an 31 décembre Paris",
+    "restaurant fruits de mer huîtres champagne menu 31 décembre Paris",
+    "restaurant italien trattoria menu réveillon 31 décembre Paris",
+    "menu à volonté 31 décembre restaurant Paris Île-de-France",
+    "sélection restaurants menu 31 décembre Paris",
     "menu 31 décembre restaurant Île-de-France",
-    "menu saint-sylvestre restaurant Hauts-de-Seine Val-de-Marne Seine-Saint-Denis",
-    "menu réveillon 31 décembre Yvelines Essonne Val-d'Oise Seine-et-Marne",
+    "menu saint-sylvestre restaurant Hauts-de-Seine 92",
+    "menu saint-sylvestre restaurant Val-de-Marne 94 Seine-Saint-Denis 93",
+    "menu réveillon 31 décembre Yvelines 78 Essonne 91 Val-d'Oise 95 Seine-et-Marne 77",
 ]
 
 MOTS_CLES_31 = [
@@ -56,6 +71,10 @@ class MenuExtrait(BaseModel):
         default=None,
         description="Prix exact du menu principal par personne en euros (nombre uniquement, ex. 145.0). Null si non précisé.",
     )
+    note: Optional[str] = Field(
+        default=None,
+        description="Note du restaurant si explicitement visible sur la page (ex. '4.6/5 Google', '8.9/10 TheFork', '4.5/5 TripAdvisor'). Null si absente.",
+    )
     plats_principaux: List[str] = Field(
         default_factory=list,
         description="Liste concise des entrées, plats et desserts phares mentionnés dans le menu.",
@@ -74,6 +93,7 @@ def init_db():
             restaurant TEXT NOT NULL,
             zone TEXT NOT NULL,
             prix REAL,
+            note TEXT,
             plats_principaux TEXT,
             resume_menu TEXT,
             url TEXT UNIQUE,
@@ -84,11 +104,13 @@ def init_db():
     colonnes = [row[1] for row in c.execute("PRAGMA table_info(menus)").fetchall()]
     if "plats_principaux" not in colonnes:
         c.execute("ALTER TABLE menus ADD COLUMN plats_principaux TEXT")
+    if "note" not in colonnes:
+        c.execute("ALTER TABLE menus ADD COLUMN note TEXT")
     conn.commit()
     conn.close()
 
 
-def rechercher_urls_web(requete, max_resultats=15):
+def rechercher_urls_web(requete, max_resultats=10):
     urls = []
     with DDGS() as ddgs:
         resultats = ddgs.text(requete, region="fr-fr", max_results=max_resultats)
@@ -127,7 +149,7 @@ def extraire_menu_avec_llm(url: str, titre_page: str, texte_page: str) -> Option
         config=types.GenerateContentConfig(
             system_instruction=(
                 "Tu es un extracteur de données précis pour des menus de restaurants du 31 décembre. "
-                "Ne devine pas un prix absent : mets null si aucun prix clair n'est indiqué. "
+                "Ne devine pas un prix ou une note absents : mets null si aucune donnée claire n'est indiquée. "
                 "Reste factuel et concis."
             ),
             response_mime_type="application/json",
@@ -148,6 +170,7 @@ def extraire_menu_avec_llm(url: str, titre_page: str, texte_page: str) -> Option
         "restaurant": (data.get("restaurant") or titre_page)[:120],
         "zone": data.get("zone") or "Paris / Île-de-France",
         "prix": data.get("prix"),
+        "note": data.get("note"),
         "plats_principaux": ", ".join(plats[:12]),
         "resume_menu": data.get("resume_menu") or "",
         "url": url,
@@ -180,13 +203,14 @@ def enregistrer_menu(item: dict):
     c.execute(
         """
         INSERT INTO menus (
-            restaurant, zone, prix, plats_principaux, resume_menu, url, date_ajout, derniere_verif
+            restaurant, zone, prix, note, plats_principaux, resume_menu, url, date_ajout, derniere_verif
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(url) DO UPDATE SET
             restaurant = excluded.restaurant,
             zone = excluded.zone,
             prix = COALESCE(excluded.prix, menus.prix),
+            note = COALESCE(NULLIF(excluded.note, ''), menus.note),
             plats_principaux = COALESCE(NULLIF(excluded.plats_principaux, ''), menus.plats_principaux),
             resume_menu = COALESCE(NULLIF(excluded.resume_menu, ''), menus.resume_menu),
             derniere_verif = excluded.derniere_verif
@@ -195,6 +219,7 @@ def enregistrer_menu(item: dict):
             item["restaurant"],
             item["zone"],
             item["prix"],
+            item["note"],
             item["plats_principaux"],
             item["resume_menu"],
             item["url"],
@@ -213,7 +238,7 @@ def executer_collecte():
 
     for req in REQUETES:
         try:
-            urls = rechercher_urls_web(req, max_resultats=15)
+            urls = rechercher_urls_web(req, max_resultats=10)
             time.sleep(2)
             for u in urls:
                 if u in urls_vues:
@@ -235,5 +260,7 @@ def executer_collecte():
 
 
 if __name__ == "__main__":
+    init_db()
+    executer_collecte()
     init_db()
     executer_collecte()
