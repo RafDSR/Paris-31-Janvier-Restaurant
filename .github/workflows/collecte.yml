@@ -1,11 +1,32 @@
-- name: Sauvegarder la base mise à jour
+name: Collecte automatique menus 31 decembre
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  collecte:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Synchroniser le depot et lancer la collecte
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          git pull --rebase origin main || true
+          python -c "import collecteur_auto; collecteur_auto.init_db(); collecteur_auto.executer_collecte()"
+      - name: Sauvegarder la base mise a jour
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          cp menus_31_decembre.db /tmp/menus_31_decembre.db
-          git checkout -- .
-          git pull --rebase origin main
-          cp /tmp/menus_31_decembre.db menus_31_decembre.db
           git add menus_31_decembre.db
-          git commit -m "Mise à jour auto des menus" || exit 0
+          git commit -m "Mise a jour auto des menus" || exit 0
+          git pull --rebase origin main || true
           git push
