@@ -2,19 +2,19 @@ import json
 import os
 import re
 import sqlite3
+import time
 from datetime import datetime
 from typing import List, Optional
 from urllib.parse import urlparse
 
 import requests
 from bs4 import BeautifulSoup
+from ddgs import DDGS
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
 DB_PATH = "menus_31_decembre.db"
-
-BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
 REQUETES = [
@@ -81,27 +81,15 @@ def init_db():
     conn.close()
 
 
-def rechercher_urls_web(requete, max_resultats=10):
-    if not BRAVE_API_KEY:
-        raise ValueError("Clé BRAVE_API_KEY manquante.")
-
-    url = "https://api.search.brave.com/res/v1/web/search"
-    headers = {
-        "Accept": "application/json",
-        "X-Subscription-Token": BRAVE_API_KEY,
-    }
-    params = {
-        "q": requete,
-        "count": max_resultats,
-        "country": "FR",
-        "search_lang": "fr",
-        "freshness": "pw",
-    }
-    resp = requests.get(url, headers=headers, params=params, timeout=15)
-    resp.raise_for_status()
-    data = resp.json()
-    resultats = data.get("web", {}).get("results", [])
-    return [r.get("url") for r in resultats if r.get("url")]
+def rechercher_urls_web(requete, max_resultats=8):
+    urls = []
+    with DDGS() as ddgs:
+        resultats = ddgs.text(requete, region="fr-fr", timelimit="w", max_results=max_resultats)
+        for r in resultats:
+            lien = r.get("href")
+            if lien:
+                urls.append(lien)
+    return urls
 
 
 def nettoyer_texte_page(html_text: str, max_chars: int = 12000) -> str:
@@ -131,3 +119,114 @@ def extraire_menu_avec_llm(url: str, titre_page: str, texte_page: str) -> Option
         contents=prompt,
         config=types.GenerateContentConfig(
             system_instruction=(
+                "Tu es un extracteur de données précis pour des menus de restaurants du 31 décembre. "
+                "Ne devine pas un prix absent : mets null si aucun prix clair n'est indiqué. "
+                "Reste factuel et concis."
+            ),
+            response_mime_type="application/json",
+            response_schema=MenuExtrait,
+            temperature=0.1,
+        ),
+    )
+
+    if not response.text:
+        return None
+
+    data = json.loads(response.text)
+    if not data.get("est_menu_31_decembre"):
+        return None
+
+    plats = data.get("plats_principaux") or []
+    return {
+        "restaurant": (data.get("restaurant") or titre_page)[:120],
+        "zone": data.get("zone") or "Paris / Île-de-France",
+        "prix": data.get("prix"),
+        "plats_principaux": ", ".join(plats[:12]),
+        "resume_menu": data.get("resume_menu") or "",
+        "url": url,
+    }
+
+
+def extraire_menu_depuis_url(url: str) -> Optional[dict]:
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; AutoMenus31/2.0)"}
+    resp = requests.get(url, headers=headers, timeout=12)
+    resp.raise_for_status()
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    titre = (
+        soup.title.string.strip()
+        if soup.title and soup.title.string
+        else urlparse(url).netloc
+    )
+    texte_propre = nettoyer_texte_page(resp.text)
+
+    if not any(mot in texte_propre.lower() for mot in MOTS_CLES_31):
+        return None
+
+    return extraire_menu_avec_llm(url, titre, texte_propre)
+
+
+def enregistrer_menu(item: dict):
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    maintenant = datetime.now().strftime("%Y-%m-%d %H:%M")
+    c.execute(
+        """
+        INSERT INTO menus (
+            restaurant, zone, prix, plats_principaux, resume_menu, url, date_ajout, derniere_verif
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(url) DO UPDATE SET
+            restaurant = excluded.restaurant,
+            zone = excluded.zone,
+            prix = COALESCE(excluded.prix, menus.prix),
+            plats_principaux = COALESCE(NULLIF(excluded.plats_principaux, ''), menus.plats_principaux),
+            resume_menu = COALESCE(NULLIF(excluded.resume_menu, ''), menus.resume_menu),
+            derniere_verif = excluded.derniere_verif
+    """,
+        (
+            item["restaurant"],
+            item["zone"],
+            item["prix"],
+            item["plats_principaux"],
+            item["resume_menu"],
+            item["url"],
+            maintenant,
+            maintenant,
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+
+def executer_collecte():
+    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Démarrage de la collecte gratuite...")
+    urls_vues = set()
+    ajoutes = 0
+
+    for req in REQUETES:
+        try:
+            urls = rechercher_urls_web(req, max_resultats=8)
+            time.sleep(2)  # Petite pause pour éviter le blocage
+            for u in urls:
+                if u in urls_vues:
+                    continue
+                urls_vues.add(u)
+                try:
+                    item = extraire_menu_depuis_url(u)
+                    if item:
+                        enregistrer_menu(item)
+                        ajoutes += 1
+                        print(f"  [OK] {item['restaurant']} ({item['zone']}) - {item['prix']} €")
+                    time.sleep(1)
+                except Exception as e_page:
+                    print(f"  [Ignoré] {u} ({e_page})")
+        except Exception as e_req:
+            print(f"  [Erreur requête] '{req}' : {e_req}")
+
+    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Collecte terminée : {ajoutes} menu(s) traité(s).")
+
+
+if __name__ == "__main__":
+    init_db()
+    executer_collecte()
