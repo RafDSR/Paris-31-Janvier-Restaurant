@@ -18,11 +18,15 @@ DB_PATH = "menus_31_decembre.db"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
 REQUETES = [
+    '"menu 31 décembre 2026" restaurant Paris',
+    '"menu saint-sylvestre 2026" restaurant Paris',
+    '"réveillon 31 décembre 2026" menu restaurant Paris',
     '"menu 31 décembre" restaurant Paris',
     '"menu saint-sylvestre" restaurant Paris',
-    '"réveillon 31 décembre" menu restaurant Paris',
+    '"menu réveillon nouvel an" restaurant Paris',
     '"menu 31 décembre" restaurant Île-de-France',
     '"menu saint-sylvestre" restaurant Hauts-de-Seine OR Val-de-Marne OR Seine-Saint-Denis',
+    '"menu réveillon 31 décembre" restaurant Yvelines OR Essonne OR Val-d\'Oise OR Seine-et-Marne',
 ]
 
 MOTS_CLES_31 = [
@@ -37,7 +41,7 @@ MOTS_CLES_31 = [
 
 class MenuExtrait(BaseModel):
     est_menu_31_decembre: bool = Field(
-        description="Vrai uniquement si la page concerne un menu ou dîner du soir du 31 décembre / Saint-Sylvestre / Nouvel An."
+        description="Vrai uniquement si la page concerne un menu, une annonce ou un dîner du soir du 31 décembre / Saint-Sylvestre / Nouvel An."
     )
     restaurant: str = Field(
         description="Nom exact du restaurant ou de l'établissement."
@@ -81,10 +85,11 @@ def init_db():
     conn.close()
 
 
-def rechercher_urls_web(requete, max_resultats=8):
+def rechercher_urls_web(requete, max_resultats=15):
     urls = []
     with DDGS() as ddgs:
-        resultats = ddgs.text(requete, region="fr-fr", timelimit="w", max_results=max_resultats)
+        # Sans timelimit : récupère aussi tous les menus et annonces déjà publiés auparavant
+        resultats = ddgs.text(requete, region="fr-fr", max_results=max_resultats)
         for r in resultats:
             lien = r.get("href")
             if lien:
@@ -107,7 +112,7 @@ def extraire_menu_avec_llm(url: str, titre_page: str, texte_page: str) -> Option
 
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = (
-        "Analyse cette page web et extrais les informations du menu du réveillon du 31 décembre "
+        "Analyse cette page web et extrais les informations du menu ou de l'annonce du réveillon du 31 décembre "
         "(Paris et alentours / Île-de-France).\n"
         f"URL : {url}\n"
         f"Titre HTML : {titre_page}\n"
@@ -200,14 +205,14 @@ def enregistrer_menu(item: dict):
 
 
 def executer_collecte():
-    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Démarrage de la collecte gratuite...")
+    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Démarrage de la collecte large (archives + nouveautés)...")
     urls_vues = set()
     ajoutes = 0
 
     for req in REQUETES:
         try:
-            urls = rechercher_urls_web(req, max_resultats=8)
-            time.sleep(2)  # Petite pause pour éviter le blocage
+            urls = rechercher_urls_web(req, max_resultats=15)
+            time.sleep(2)
             for u in urls:
                 if u in urls_vues:
                     continue
