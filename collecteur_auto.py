@@ -16,26 +16,29 @@ from pydantic import BaseModel, Field
 
 DB_PATH = "menus_31_decembre.db"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 REQUETES = [
     '"menu 31 décembre 2026" restaurant Paris',
-    '"menu saint-sylvestre 2026" restaurant Paris',
+    "menu saint-sylvestre 2026 restaurant Paris",
     '"réveillon 31 décembre 2026" menu restaurant Paris',
-    '"menu 31 décembre" restaurant Paris',
-    '"menu saint-sylvestre" restaurant Paris',
-    '"menu réveillon nouvel an" restaurant Paris',
-    '"menu 31 décembre" restaurant Île-de-France',
-    '"menu saint-sylvestre" restaurant Hauts-de-Seine OR Val-de-Marne OR Seine-Saint-Denis',
-    '"menu réveillon 31 décembre" restaurant Yvelines OR Essonne OR Val-d\'Oise OR Seine-et-Marne',
+    "menu 31 décembre restaurant Paris",
+    "menu saint-sylvestre restaurant Paris",
+    "menu réveillon nouvel an restaurant Paris",
+    "menu 31 décembre restaurant Île-de-France",
+    "menu saint-sylvestre restaurant Hauts-de-Seine Val-de-Marne Seine-Saint-Denis",
+    "menu réveillon 31 décembre Yvelines Essonne Val-d'Oise Seine-et-Marne",
 ]
 
 MOTS_CLES_31 = [
     "31 décembre",
     "31 decembre",
+    "31/12",
     "saint-sylvestre",
     "saint sylvestre",
     "nouvel an",
     "réveillon",
+    "reveillon",
 ]
 
 
@@ -88,7 +91,6 @@ def init_db():
 def rechercher_urls_web(requete, max_resultats=15):
     urls = []
     with DDGS() as ddgs:
-        # Sans timelimit : récupère aussi tous les menus et annonces déjà publiés auparavant
         resultats = ddgs.text(requete, region="fr-fr", max_results=max_resultats)
         for r in resultats:
             lien = r.get("href")
@@ -120,7 +122,7 @@ def extraire_menu_avec_llm(url: str, titre_page: str, texte_page: str) -> Option
     )
 
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model=GEMINI_MODEL,
         contents=prompt,
         config=types.GenerateContentConfig(
             system_instruction=(
